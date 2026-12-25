@@ -6,14 +6,15 @@ Everything else (C to I) is documented design only, apart from the tests and red
 ## 0. Decisions I own
 
 Each has a proposed default. Change it or keep it, then write WHY in one sentence.
+Where "My choice" is filled in, it replaces the default.
 Claude Code must not change these without asking.
 
 | # | Decision | Proposed default | My choice and why |
 |---|---|---|---|
-| 1 | What makes a constraint a "must"? | Explicit words: must, need, make sure, before X. Everything else is "prefer". Destination and requested stops are always must. | |
-| 2 | A place attribute is unknown (e.g. accessible parking not listed) | For a must: not satisfied, but shown as "unverified" for the user to accept. For a prefer: no score, labelled unknown. | |
-| 3 | Scoring of feasible plans | Minutes of travel + 5 min per unmet/unknown preference. Lowest wins. Ties: shorter distance, then stable ID order. | |
-| 4 | Impossible plan | Return earliest arrival found, minutes late, and one option per constraint that fixes it when relaxed. Never drop a must silently. | |
+| 1 | What makes a constraint a "must"? | Explicit words: must, need, make sure, before X. Everything else is "prefer". Destination and requested stops are always must. | Explicit requirements are must unless the user softens them ("prefer", "would be nice"). This includes a stated deadline, stop order, maximum detour or accessibility need. Why: the user's wording sets the priority, and the model must not downgrade a must to make a plan look feasible. |
+| 2 | A place attribute is unknown (e.g. accessible parking not listed) | For a must: not satisfied, but shown as "unverified" for the user to accept. For a prefer: no score, labelled unknown. | Three states: true, false, unknown. For a must, unknown is unverified and needs the user's acceptance. For a prefer, unknown earns no credit and no extra penalty. Why: unknown means neither accessible nor inaccessible. |
+| 3 | Scoring of feasible plans | Minutes of travel + 5 min per unmet/unknown preference. Lowest wins. Ties: shorter distance, then stable ID order. | Lexicographic, not weighted. Feasible plans within 5 minutes of the fastest count as equivalent; among them, most preferences met wins. Ties: shorter travel time, shorter distance, requested stop order, stable ID. Why: priorities stay explicit, and small ETA differences are within the provider's uncertainty. |
+| 4 | Impossible plan | Return earliest arrival found, minutes late, and one option per constraint that fixes it when relaxed. Never drop a must silently. | Structured report: musts broken (required and achievable), earliest arrival, minutes late, the stop costing the most time, and one recalculated alternative per must that fixes the plan when relaxed. Why: the user sees exactly what fails and by how much, and nothing is invented or dropped silently. |
 | 5 | When to ask vs proceed | Ask when the destination has more than one plausible match. For category stops (gas, coffee), let the solver choose and show the choice. | |
 | 6 | What needs confirmation | Saving a trip, and adding, removing, reordering or replacing a stop. An off-route recalculation with the same stops does not. | |
 | 7 | Model provider | One provider behind an adapter, plus a fake for tests. | |
@@ -74,13 +75,20 @@ Limits: 5 stops, 1,000 characters of input.
 ## 5. Solver (pure function, no I/O, no model)
 
 Input: origin, destination, candidates per stop, travel matrix, dwell times, constraints, departure time.
-Output: ranked feasible plans, or an infeasibility report.
+Output: ranked feasible plans, plans that need the user's acceptance, or an infeasibility report. Codes and numbers only; wording is added outside the solver.
 
 1. Enumerate one candidate per stop and every order allowed by must-ordering.
 2. Simulate the clock: arrive, check opening hours, add dwell, leave.
-3. Reject plans that break a must and record which one.
-4. Score the rest (decision 3).
-5. If none survive, relax each must one at a time, re-solve and report what becomes possible.
+3. Reject plans that break a must and record which one. Plans whose only problem is an unverified must are kept separately, below every feasible plan.
+4. Rank the rest (decision 3).
+5. If none survive, relax each must one at a time, re-solve and report what becomes possible. If no single change is enough, say so.
+
+Rules:
+- A place that is closed on arrival is always rejected. There is no automatic waiting for it to open. Unknown hours are allowed and labelled; if "open on arrival" is a must, they are unverified.
+- Arriving exactly at the deadline is on time.
+- Detour is travel minutes minus the direct route's travel minutes. Dwell time does not count.
+- Relaxing a requested stop means removing it. The destination is never relaxed.
+- Local times are converted to instants before the solver is called.
 
 Cost: O(c^n * n! * n) for n stops and c candidates. 5 stops with 3 candidates is 29,160 plans, which is fine. This is why both are capped.
 
