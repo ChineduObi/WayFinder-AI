@@ -6,14 +6,15 @@ Everything else (C to I) is documented design only, apart from the tests and red
 ## 0. Decisions I own
 
 Each has a proposed default. Change it or keep it, then write WHY in one sentence.
+Where "My choice" is filled in, it replaces the default.
 Claude Code must not change these without asking.
 
 | # | Decision | Proposed default | My choice and why |
 |---|---|---|---|
-| 1 | What makes a constraint a "must"? | Explicit words: must, need, make sure, before X. Everything else is "prefer". Destination and requested stops are always must. | |
-| 2 | A place attribute is unknown (e.g. accessible parking not listed) | For a must: not satisfied, but shown as "unverified" for the user to accept. For a prefer: no score, labelled unknown. | |
-| 3 | Scoring of feasible plans | Minutes of travel + 5 min per unmet/unknown preference. Lowest wins. Ties: shorter distance, then stable ID order. | |
-| 4 | Impossible plan | Return earliest arrival found, minutes late, and one option per constraint that fixes it when relaxed. Never drop a must silently. | |
+| 1 | What makes a constraint a "must"? | Explicit words: must, need, make sure, before X. Everything else is "prefer". Destination and requested stops are always must. | Explicit requirements are must unless the user softens them ("prefer", "would be nice"). This includes a stated deadline, stop order, maximum detour or accessibility need. Why: the user's wording sets the priority, and the model must not downgrade a must to make a plan look feasible. |
+| 2 | A place attribute is unknown (e.g. accessible parking not listed) | For a must: not satisfied, but shown as "unverified" for the user to accept. For a prefer: no score, labelled unknown. | Three states: true, false, unknown. For a must, unknown is used only when no feasible plan is confirmed, and is shown as "unconfirmed, check before you go". For a prefer, true beats unknown and unknown beats false; unknown is always shown as unknown. Why: unknown means neither accessible nor inaccessible. |
+| 3 | Scoring of feasible plans | Minutes of travel + 5 min per unmet/unknown preference. Lowest wins. Ties: shorter distance, then stable ID order. | Lexicographic, not weighted. Drop plans arriving more than 10 minutes (a setting) after the fastest. Rank the rest by most preferences met, then fewest unmet. Ties: earliest arrival, requested stop order, stable place ID. Why: priorities stay explicit, and a preference can cost a few minutes but never a long delay. |
+| 4 | Impossible plan | Return earliest arrival found, minutes late, and one option per constraint that fixes it when relaxed. Never drop a must silently. | Structured report: musts broken (required and achievable), earliest arrival, minutes late, the stop costing the most time, and the smallest single change of each type that works, re-solved with its new arrival: drop a stop, leave earlier, move the deadline, shorten one stop, or relax another must. Why: the user sees exactly what fails and by how much, and nothing is invented or dropped silently. |
 | 5 | When to ask vs proceed | Ask when the destination has more than one plausible match. For category stops (gas, coffee), let the solver choose and show the choice. | |
 | 6 | What needs confirmation | Saving a trip, and adding, removing, reordering or replacing a stop. An off-route recalculation with the same stops does not. | |
 | 7 | Model provider | One provider behind an adapter, plus a fake for tests. | |
@@ -73,14 +74,26 @@ Limits: 5 stops, 1,000 characters of input.
 
 ## 5. Solver (pure function, no I/O, no model)
 
-Input: origin, destination, candidates per stop, travel matrix, dwell times, constraints, departure time.
-Output: ranked feasible plans, or an infeasibility report.
+Input: origin, destination, candidates per stop, travel matrix, dwell times, constraints, departure time, earliest possible departure.
+Output: ranked feasible plans, or an infeasibility report. Codes and numbers only; wording is added outside the solver.
 
 1. Enumerate one candidate per stop and every order allowed by must-ordering.
 2. Simulate the clock: arrive, check opening hours, add dwell, leave.
-3. Reject plans that break a must and record which one.
-4. Score the rest (decision 3).
-5. If none survive, relax each must one at a time, re-solve and report what becomes possible.
+3. Reject plans that break a must and record which one. If any remaining plan has every must confirmed, drop the unconfirmed ones.
+4. Drop plans outside the time window and rank the rest (decision 3).
+5. If none survive, try each type of single change, re-solve and report what becomes possible (decision 4). If no single change is enough, say so.
+
+Rules:
+- The travel matrix is fetched before the solver runs. Each leg can have different times for different departure times, and is looked up by when the user leaves that place, after any dwell. The solver never calls a provider.
+- Legs are used exactly as given and never chained. A missing leg can't be used.
+- Times are whole minutes. Adapters round travel time up.
+- A place must be open from arrival to the end of the stop. There is no waiting for it to open. Unknown hours are allowed and labelled; if "open on arrival" is a must, the plan is unconfirmed.
+- Arriving exactly at the deadline is on time.
+- Detour is travel minutes minus the direct route's travel minutes. Dwell time does not count.
+- The destination is never relaxed. Dropping a stop also drops the constraints that mention it.
+- Leaving earlier is tried minute by minute, back to the earliest possible departure and at most 2 hours. Shortening a stop keeps at least 1 minute. If several stops tie, take the one that arrives earliest, then requested order.
+- When nothing works, the closest plan is the one breaking the fewest musts, then the earliest arrival.
+- Local times are converted to instants before the solver is called. A clock time that happens twice means the earlier one; one that is skipped is rejected. A deadline with no date means the next time that clock time comes round, and the date is shown.
 
 Cost: O(c^n * n! * n) for n stops and c candidates. 5 stops with 3 candidates is 29,160 plans, which is fine. This is why both are capped.
 
