@@ -10,12 +10,12 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "node scripts/not-yet.mjs dev 4",
+    "dev": "npm run dev --workspace @wayfinder/api",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "node scripts/not-yet.mjs test:e2e 4",
-    "db:migrate": "node scripts/not-yet.mjs db:migrate 3"
+    "db:migrate": "npm run db:migrate --workspace @wayfinder/api"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
