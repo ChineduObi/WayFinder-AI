@@ -35,7 +35,7 @@ export const ATTRIBUTE_KEYS = ["accessible_parking", "open_on_arrival", "quiet",
  */
 const charCount = (s: string): number => Array.from(s).length;
 
-const ShortText = z
+export const ShortTextSchema = z
   .string()
   .trim()
   .min(1)
@@ -55,13 +55,13 @@ export const LocalTimeSchema = z
 
 export const StopAttributeSchema = z.strictObject({
   key: z.enum(ATTRIBUTE_KEYS),
-  text: ShortText,
+  text: ShortTextSchema,
   strength: StrengthSchema,
 });
 
 export const StopSchema = z.strictObject({
   ref: StopRefSchema,
-  query: ShortText,
+  query: ShortTextSchema,
   category: z.enum(STOP_CATEGORIES),
   attributes: z.array(StopAttributeSchema).max(MAX_ATTRIBUTES_PER_STOP),
   /** Only when the user stated it. Otherwise null and the server estimates. */
@@ -86,13 +86,13 @@ export const MaxDetourSchema = z.strictObject({
 });
 
 export const ClarificationSchema = z.strictObject({
-  about: ShortText,
-  question: ShortText,
+  about: ShortTextSchema,
+  question: ShortTextSchema,
 });
 
 export const TripIntentSchema = z
   .strictObject({
-    destination: z.strictObject({ query: ShortText }),
+    destination: z.strictObject({ query: ShortTextSchema }),
     stops: z.array(StopSchema).max(MAX_STOPS),
     ordering: z.array(OrderingSchema),
     arriveBy: ArriveBySchema.nullable(),
